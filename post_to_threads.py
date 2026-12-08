@@ -340,7 +340,10 @@ def is_rest_day_jp():
     """土日または日本の祝日ならTrue（JST基準）"""
     import datetime
     today = (datetime.datetime.utcnow() + datetime.timedelta(hours=9)).date()
-    if today.weekday() >= 5:
+    _off = is_off_day_by_config()
+    if _off:
+        return True
+    if _off is None and today.weekday() >= 5:
         print(f"😴 {today} は土日なので投稿お休み")
         return True
     try:
@@ -353,12 +356,46 @@ def is_rest_day_jp():
         print(f"⚠️ 祝日API取得失敗（投稿は続行）: {e}")
     return False
 
+# === 投稿する曜日（管理画面の曜日ボタンで切替 / config/menus.json の "days"） ===
+# days は 0=日 1=月 2=火 3=水 4=木 5=金 6=土（管理画面と同じ並び）。全部オフなら投稿しない
+FORCE_POST = os.environ.get("FORCE_POST", "").lower() == "true"
+
+
+def load_post_days():
+    """config/menus.json の days を返す。未設定なら None（従来の休み判定を使う）"""
+    try:
+        with open(MENU_CONFIG_PATH, encoding="utf-8") as f:
+            d = _mjson.load(f).get("days")
+        if isinstance(d, list):
+            return sorted({int(x) for x in d if str(x).isdigit() and 0 <= int(x) <= 6})
+    except Exception:
+        pass
+    return None
+
+
+def is_off_day_by_config():
+    """管理画面でオフにした曜日ならTrue。days未設定ならNone"""
+    days = load_post_days()
+    if days is None:
+        return None
+    jst = _mdt.datetime.utcnow() + _mdt.timedelta(hours=9)
+    wd = (jst.weekday() + 1) % 7
+    if wd not in days:
+        print(f"😴 {jst.date()}（{'日月火水木金土'[wd]}）は管理画面でオフの曜日なので投稿お休み")
+        return True
+    print(f"📅 投稿する曜日: {''.join('日月火水木金土'[d] for d in days)}（今日は{'日月火水木金土'[wd]}）")
+    return False
+
+
 if not ACCESS_TOKEN or not USER_ID:
     print("⚠️ Secrets未設定")
     exit(1)
 
 if is_rest_day_jp():
-    exit(0)
+    if FORCE_POST:
+        print("🔧 手動実行（force）のため休み判定をスキップして投稿します")
+    else:
+        exit(0)
 
 text = generate_post()
 print(f"📝 投稿文 ({len(text)}文字):\n{text}\n")
